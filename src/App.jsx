@@ -76,6 +76,24 @@ const PLANETS = [
     colors: ["#285adf", "#6aa2ff", "#102d8a"],
     texture: "ice",
   },
+  {
+    name: "Black Hole",
+    fact: "A cosmic mystery where gravity is so strong that even light cannot escape.",
+    size: 0.72,
+    distance: 12.35,
+    speed: 0.08,
+    colors: ["#000000", "#5c00b3", "#1a0033"],
+    texture: "blackhole",
+  },
+  {
+    name: "Wormhole",
+    fact: "A hypothetical tunnel in spacetime connecting two distant locations of the universe.",
+    size: 0.58,
+    distance: 13.85,
+    speed: 0.05,
+    colors: ["#00f0ff", "#005aff", "#00ff78"],
+    texture: "wormhole",
+  },
 ];
 
 const SPEEDS = [0.75, 1, 1.5, 2.25];
@@ -107,7 +125,8 @@ function App() {
   return (
     <main className="app-shell">
       <SolarScene
-        activeIndex={displayIndex}
+        activeIndex={activeIndex}
+        hoveredIndex={hoveredIndex}
         isPlaying={isPlaying}
         speed={speed}
         onHoverPlanet={setHoveredIndex}
@@ -184,7 +203,7 @@ function IconButton({ children, label, onClick }) {
   );
 }
 
-function SolarScene({ activeIndex, isPlaying, speed, onHoverPlanet, onSelectPlanet }) {
+function SolarScene({ activeIndex, hoveredIndex, isPlaying, speed, onHoverPlanet, onSelectPlanet }) {
   const hostRef = useRef(null);
   const lineRef = useRef(null);
   const targetRef = useRef(null);
@@ -195,16 +214,22 @@ function SolarScene({ activeIndex, isPlaying, speed, onHoverPlanet, onSelectPlan
   const cameraRef = useRef(null);
   const planetRefs = useRef([]);
   const activeIndexRef = useRef(activeIndex);
+  const hoveredIndexRef = useRef(hoveredIndex);
   const isPlayingRef = useRef(isPlaying);
   const speedRef = useRef(speed);
   const hoverRef = useRef(onHoverPlanet);
   const selectRef = useRef(onSelectPlanet);
 
-  const activePlanet = PLANETS[activeIndex];
+  const displayIndex = hoveredIndex ?? activeIndex;
+  const activePlanet = PLANETS[displayIndex];
 
   useEffect(() => {
     activeIndexRef.current = activeIndex;
   }, [activeIndex]);
+
+  useEffect(() => {
+    hoveredIndexRef.current = hoveredIndex;
+  }, [hoveredIndex]);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -280,7 +305,6 @@ function SolarScene({ activeIndex, isPlaying, speed, onHoverPlanet, onSelectPlan
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let hoveredIndex = -1;
     let frameId = 0;
     let lastFrameTime = performance.now() / 1000;
     let elapsed = 0;
@@ -318,22 +342,21 @@ function SolarScene({ activeIndex, isPlaying, speed, onHoverPlanet, onSelectPlan
         false,
       );
       const nextHoveredIndex = hits.length ? hits[0].object.userData.planetIndex : -1;
-      if (nextHoveredIndex !== hoveredIndex) {
-        hoveredIndex = nextHoveredIndex;
-        hoverRef.current(hoveredIndex >= 0 ? hoveredIndex : null);
+      if (nextHoveredIndex !== hoveredIndexRef.current) {
+        hoverRef.current(nextHoveredIndex >= 0 ? nextHoveredIndex : null);
       }
-      renderer.domElement.style.cursor = hoveredIndex >= 0 ? "pointer" : "grab";
+      renderer.domElement.style.cursor = (nextHoveredIndex >= 0 || hoveredIndexRef.current !== null) ? "pointer" : "grab";
     };
 
     const handlePointerLeave = () => {
-      hoveredIndex = -1;
       hoverRef.current(null);
       renderer.domElement.style.cursor = "grab";
     };
 
     const handleClick = () => {
-      if (hoveredIndex >= 0) {
-        selectRef.current(hoveredIndex);
+      const currentHovered = hoveredIndexRef.current;
+      if (currentHovered !== null && currentHovered >= 0) {
+        selectRef.current(currentHovered);
       }
     };
 
@@ -358,20 +381,45 @@ function SolarScene({ activeIndex, isPlaying, speed, onHoverPlanet, onSelectPlan
         }
       });
 
+      // Update cursor style in animation loop to sync with DOM hover
+      const isAnyHovered = hoveredIndexRef.current !== null && hoveredIndexRef.current >= 0;
+      renderer.domElement.style.cursor = isAnyHovered ? "pointer" : "grab";
+
       planetObjects.forEach((planetObject, index) => {
         const planet = PLANETS[index];
         const isActive = index === active;
-        planetObject.angle += delta * planet.speed * motion;
+        const isHovered = hoveredIndexRef.current === index;
+
+        // If hovered, pause orbital motion ("it will be there only")
+        if (!isHovered) {
+          planetObject.angle += delta * planet.speed * motion;
+        }
 
         const x = Math.cos(planetObject.angle) * planet.distance;
         const z = Math.sin(planetObject.angle) * planet.distance * 0.66;
         const hop = isActive ? Math.max(0, Math.sin(elapsed * 4.3 * Math.max(motion, 0.7))) : 0;
         const y = isActive ? 0.2 + hop * (0.5 + planet.size * 0.45) : 0;
-        const scale = isActive ? 1 + hop * 0.14 : hoveredIndex === index ? 1.08 : 1;
+        
+        // Scale up significantly if hovered ("increase size also")
+        const scale = isHovered ? 1.35 : (isActive ? 1 + hop * 0.14 : 1);
 
         planetObject.mesh.position.set(x, y, z);
         planetObject.mesh.scale.setScalar(scale);
-        planetObject.mesh.rotation.y += delta * (0.6 + planet.speed * 0.8) * Math.max(motion, 0.4);
+
+        // Spin accretion disk for the black hole or throat for the wormhole, otherwise standard planetary spin
+        if (planet.texture === "blackhole") {
+          const disk = planetObject.mesh.getObjectByName("accretionDisk");
+          if (disk) {
+            disk.rotation.z += delta * 1.2 * Math.max(motion, 0.4);
+          }
+        } else if (planet.texture === "wormhole") {
+          const throat = planetObject.mesh.getObjectByName("wormholeThroat");
+          if (throat) {
+            throat.rotation.z -= delta * 1.6 * Math.max(motion, 0.4);
+          }
+        } else {
+          planetObject.mesh.rotation.y += delta * (0.6 + planet.speed * 0.8) * Math.max(motion, 0.4);
+        }
 
         updateHitboxPosition(
           planetObject.mesh,
@@ -528,6 +576,98 @@ function createSun() {
 }
 
 function createPlanetMesh(planet, index) {
+  if (planet.texture === "blackhole") {
+    // Solid black event horizon sphere (uses Basic material so no light reflection/shading)
+    const material = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(planet.size, 48, 48), material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = false; // Black holes absorb shadows rather than receiving them
+
+    // Glowing accretion disk
+    const diskGeometry = new THREE.RingGeometry(planet.size * 1.3, planet.size * 2.8, 96);
+    const diskTexture = createAccretionDiskTexture();
+    const diskMaterial = new THREE.MeshBasicMaterial({
+      map: diskTexture,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const disk = new THREE.Mesh(diskGeometry, diskMaterial);
+    disk.rotation.x = Math.PI / 2.3; // tilted
+    disk.rotation.y = -0.15;
+    disk.name = "accretionDisk";
+    mesh.add(disk);
+
+    // Glowing purple/orange sprite around the event horizon representing thermal glow
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createGlowTexture([
+          "rgba(186, 73, 255, 0.45)",
+          "rgba(107, 33, 220, 0.2)",
+          "rgba(255, 80, 20, 0.08)",
+          "rgba(0,0,0,0)"
+        ]),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+    glow.scale.set(planet.size * 5.5, planet.size * 5.5, 1);
+    mesh.add(glow);
+
+    return mesh;
+  }
+
+  if (planet.texture === "wormhole") {
+    // Semi-transparent gateway sphere
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x00ffff,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(planet.size, 48, 48), material);
+
+    // Glowing wormhole gateway throat disk
+    const diskGeometry = new THREE.RingGeometry(planet.size * 0.2, planet.size * 2.4, 96);
+    const diskTexture = createWormholeDiskTexture();
+    const diskMaterial = new THREE.MeshBasicMaterial({
+      map: diskTexture,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const throat = new THREE.Mesh(diskGeometry, diskMaterial);
+    throat.rotation.x = Math.PI / 2.15; // slightly tilted
+    throat.rotation.y = 0.1;
+    throat.name = "wormholeThroat";
+    mesh.add(throat);
+
+    // Volumetric glow sprite for the gravitational shortcut interface
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createGlowTexture([
+          "rgba(0, 240, 255, 0.5)",
+          "rgba(0, 90, 255, 0.22)",
+          "rgba(0, 255, 120, 0.08)",
+          "rgba(0,0,0,0)"
+        ]),
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        transparent: true,
+      }),
+    );
+    glow.scale.set(planet.size * 5.2, planet.size * 5.2, 1);
+    mesh.add(glow);
+
+    return mesh;
+  }
+
   const texture = createPlanetTexture(planet, index);
   const material = new THREE.MeshStandardMaterial({
     map: texture,
@@ -768,6 +908,76 @@ function createGlowTexture(stops) {
 
   context.fillStyle = gradient;
   context.fillRect(0, 0, 256, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createAccretionDiskTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  
+  // Accretion disk radial gradient
+  const gradient = context.createRadialGradient(128, 128, 30, 128, 128, 128);
+  gradient.addColorStop(0, "rgba(255, 255, 255, 1)");   // Super hot white inner edge
+  gradient.addColorStop(0.12, "rgba(255, 140, 0, 0.95)"); // Brilliant orange glow
+  gradient.addColorStop(0.35, "rgba(168, 50, 255, 0.8)"); // Glowing purple middle disk
+  gradient.addColorStop(0.68, "rgba(75, 0, 130, 0.45)"); // Deep indigo outer disk
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");          // Fade out to black void
+  
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 256, 256);
+  
+  // Draw some orbital spiral lines to simulate matter orbiting the event horizon
+  const random = seeded(42);
+  for (let i = 0; i < 48; i++) {
+    const radius = 35 + random() * 85;
+    const startAngle = random() * Math.PI * 2;
+    const endAngle = startAngle + 0.5 + random() * Math.PI;
+    context.strokeStyle = `rgba(255, ${120 + Math.floor(random() * 135)}, ${180 + Math.floor(random() * 75)}, ${0.04 + random() * 0.08})`;
+    context.lineWidth = 1 + random() * 2.5;
+    context.beginPath();
+    context.arc(128, 128, radius, startAngle, endAngle);
+    context.stroke();
+  }
+  
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createWormholeDiskTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  
+  // Radial gradient showing a bright central gateway fading into space colors
+  const gradient = context.createRadialGradient(128, 128, 10, 128, 128, 128);
+  gradient.addColorStop(0, "rgba(255, 255, 255, 1)");   // Gate core
+  gradient.addColorStop(0.18, "rgba(0, 242, 255, 0.9)"); // Bright cyan
+  gradient.addColorStop(0.45, "rgba(0, 90, 255, 0.7)");  // Cosmic blue
+  gradient.addColorStop(0.75, "rgba(0, 255, 120, 0.3)"); // Emerald edge
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");          // Fade out to black void
+  
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 256, 256);
+  
+  // Draw spiral swirls into the center of the wormhole
+  const random = seeded(88);
+  for (let i = 0; i < 40; i++) {
+    const radius = 20 + random() * 100;
+    const startAngle = random() * Math.PI * 2;
+    const endAngle = startAngle + 1.2 + random() * Math.PI;
+    context.strokeStyle = `rgba(${Math.floor(random() * 50)}, 255, ${200 + Math.floor(random() * 55)}, ${0.05 + random() * 0.08})`;
+    context.lineWidth = 1 + random() * 2;
+    context.beginPath();
+    context.arc(128, 128, radius, startAngle, endAngle);
+    context.stroke();
+  }
+  
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
